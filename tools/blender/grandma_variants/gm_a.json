@@ -1,0 +1,4 @@
+{"name": "gm_a", "phenotype": {"gender": 0.0, "age": 0.88, "muscle": 0.35, "weight": 0.62, "height": 0.55, "proportions": 0.5, "cupsize": 0.45, "firmness": 0.2,
+ "race": {"asian": 0.8, "caucasian": 0.15, "african": 0.05}},
+ "skin": "old_asian_female", "hair": "ponytail01", "grey_hair": true, "eyebrows": "eyebrow006", "eyelashes": "eyelashes01", "eye_color": "brown",
+ "clothes": ["female_elegantsuit01", "shoes04"]}

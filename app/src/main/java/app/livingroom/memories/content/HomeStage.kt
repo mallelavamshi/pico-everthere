@@ -9,7 +9,7 @@ import com.pico.spatial.ui.foundation.content.SpatialView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
-/** Full-space living room: room model, image-based light, and Tia driven by [LivingRoomDirector]. */
+/** Full-space living room: room model, image-based light, and the avatar driven by [LivingRoomDirector]. */
 @Composable
 fun HomeStage() {
     val scope = rememberCoroutineScope()

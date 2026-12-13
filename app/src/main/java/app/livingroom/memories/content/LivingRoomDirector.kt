@@ -28,8 +28,8 @@ import kotlin.math.hypot
 import kotlin.random.Random
 
 /**
- * Runs the test scene: Tia walks in from the hallway, sits on the couch facing the
- * user, blinks, and says a few pre-recorded lines with lip-sync.
+ * Runs the test scene: the avatar (grandma when bundled, else Tia) walks in, sits on the couch
+ * facing the user, blinks, and says a few pre-recorded lines with lip-sync.
  *
  * Coordinates are stage space: metres, origin at the user's feet, +Z toward the user,
  * so the couch (room.glb) sits in front of the user at z = -2.
@@ -39,18 +39,37 @@ class LivingRoomDirector(private val context: Context) {
 
     private data class P(val x: Float, val z: Float)
 
+    /** What the director needs to know about an avatar model. */
+    private data class Avatar(
+        val asset: String,
+        /** Seat height (m) the sitting clips are made for. */
+        val seatHeight: Float,
+        /** Walking speed (m/s) that matches the in-place walk clip's stride. */
+        val walkSpeed: Double,
+        /** Mouth position while seated, in the model's own space (voice source). */
+        val mouth: Vector3,
+    )
+
+    private val bundled = runCatching { context.assets.list("")?.toSet() }.getOrNull().orEmpty()
     /** Use the designed living room when its GLB is bundled (a third-party model: never committed);
      *  otherwise fall back to the simple modelled room. */
-    private val usingDesigned = runCatching { context.assets.list("")?.contains(DESIGNED_ROOM) == true }.getOrDefault(false)
+    private val usingDesigned = DESIGNED_ROOM in bundled
+    private val avatar = if (GRANDMA.asset in bundled) GRANDMA else TIA
     private val path = if (usingDesigned) DESIGNED_PATH else PATH
-    private val seatDrop = if (usingDesigned) DESIGNED_SEAT_DROP else 0f
+    /** How far to lower the avatar while seated so her sit pose meets this room's seat. */
+    private val seatDrop = avatar.seatHeight - if (usingDesigned) DESIGNED_SEAT else SIMPLE_SEAT
 
-    private var tia: Entity? = null
+    /** A face mesh and how many blend shapes it has (the app's shapes come first, in FaceShapes order). */
+    private class Face(val c: BlendShapeControllerComponent, n: Int) {
+        val pad: List<Float> = List(maxOf(0, n - FaceShapes.COUNT)) { 0f }
+    }
+
+    private var avatarRoot: Entity? = null
     private var skeleton: Entity? = null
     private var voiceEntity: Entity? = null
     private val clips = HashMap<String, AnimationResource>()
     private val voice = VoicePlayer(context)
-    private val faces = ArrayList<BlendShapeControllerComponent>()
+    private val faces = ArrayList<Face>()
     private var lines: Map<String, VoiceLine> = emptyMap()
     private var current: AnimationPlaybackController? = null
     private var currentClip = ""
@@ -68,7 +87,7 @@ class LivingRoomDirector(private val context: Context) {
     private var faceSearchFrames = 0
     private var lastFaceLog = 0.0
 
-    /** Loads lighting, room, Tia and voice; returns the entities to add to the view. */
+    /** Loads lighting, room, avatar and voice; returns the entities to add to the view. */
     suspend fun load(): List<Entity> {
         val out = ArrayList<Entity>()
         try {
@@ -94,11 +113,12 @@ class LivingRoomDirector(private val context: Context) {
             Log.e(TAG, "room.glb load failed", t)
         }
         try {
-            val t = withContext(Dispatchers.IO) { Entity.load("asset://tia.glb") }
-            setupTia(t)
+            Log.i(TAG, "avatar: ${avatar.asset} seatDrop=$seatDrop")
+            val t = withContext(Dispatchers.IO) { Entity.load("asset://${avatar.asset}") }
+            setupAvatar(t)
             out += t
         } catch (t: Throwable) {
-            Log.e(TAG, "tia.glb load failed", t)
+            Log.e(TAG, "${avatar.asset} load failed", t)
         }
         try {
             lines = withContext(Dispatchers.IO) { VoiceLine.loadAll(context) }
@@ -111,9 +131,9 @@ class LivingRoomDirector(private val context: Context) {
         return out
     }
 
-    private fun setupTia(root: Entity) {
-        tia = root
-        placeTia()
+    private fun setupAvatar(root: Entity) {
+        avatarRoot = root
+        placeAvatar()
         val skel = root.findSkeletonRootEntity(true).firstOrNull() ?: root
         skeleton = skel
         val res = skel.getAnimationResources()
@@ -121,10 +141,10 @@ class LivingRoomDirector(private val context: Context) {
         Log.i(TAG, "skeleton=${skel.getName()} clips=${clips.keys}")
 
         voiceEntity = Entity().also { v ->
-            v.setName("TiaVoice")
+            v.setName("AvatarVoice")
             v.components.set(
                 TransformComponent::class.java,
-                TransformComponent(Vector3(0f, SEATED_MOUTH_Y, 0.08f), EulerAngles(0f, 0f, 0f), Vector3(1f)),
+                TransformComponent(avatar.mouth, EulerAngles(0f, 0f, 0f), Vector3(1f)),
             )
             v.components.set(ObjectAudioComponent::class.java, ObjectAudioComponent())
             root.addChild(v)
@@ -132,9 +152,9 @@ class LivingRoomDirector(private val context: Context) {
         findFaces()
     }
 
-    /** Attaches blend-shape controllers to every skinned mesh that has Tia's 21 face shapes. */
+    /** Attaches blend-shape controllers to every skinned mesh that has the app's 21 face shapes. */
     private fun findFaces() {
-        val root = tia ?: return
+        val root = avatarRoot ?: return
         faces.clear()
         val meshes = root.findSkinnedMeshEntity(true)
         for (m in meshes) {
@@ -145,13 +165,13 @@ class LivingRoomDirector(private val context: Context) {
             }
             val n = c.getBlendShapeWeights().size
             if (faceSearchFrames == 0 || n > 0) Log.i(TAG, "mesh ${m.getName()} blendShapes=$n")
-            if (n >= FaceShapes.COUNT) faces += c
+            if (n >= FaceShapes.COUNT) faces += Face(c, n)
         }
         Log.i(TAG, "face meshes with blend shapes: ${faces.size} of ${meshes.size}")
     }
 
-    private fun placeTia() {
-        tia?.components?.get(TransformComponent::class.java)?.apply {
+    private fun placeAvatar() {
+        avatarRoot?.components?.get(TransformComponent::class.java)?.apply {
             setPosition(Vector3(posX, posY, posZ))
             setEulerAngles(EulerAngles(0f, yawDeg, 0f))
         }
@@ -177,7 +197,7 @@ class LivingRoomDirector(private val context: Context) {
 
     /** Runs the scene forever. Call on the main thread. */
     suspend fun run() {
-        if (tia == null) return
+        if (avatarRoot == null) return
         var phase = Phase.WAIT
         var phaseStart = 0.0
         var seg = 0
@@ -207,7 +227,7 @@ class LivingRoomDirector(private val context: Context) {
                     phase = Phase.WALK; phaseStart = t; play("walk", 0.35f)
                 }
                 Phase.WALK -> {
-                    var step = (WALK_SPEED * dt).toFloat()
+                    var step = (avatar.walkSpeed * dt).toFloat()
                     while (step > 0f && seg < path.size - 1) {
                         val a = path[seg]; val b = path[seg + 1]
                         val len = hypot(b.x - a.x, b.z - a.z)
@@ -226,13 +246,13 @@ class LivingRoomDirector(private val context: Context) {
                         val want = Math.toDegrees(atan2((ahead.x - posX).toDouble(), (ahead.z - posZ).toDouble())).toFloat()
                         yawDeg = approachAngle(yawDeg, want, (TURN_RATE * dt).toFloat())
                     }
-                    placeTia()
+                    placeAvatar()
                 }
                 Phase.TURN -> {
                     val k = ((t - phaseStart) / TURN_TIME).coerceIn(0.0, 1.0).toFloat()
                     val e = k * k * (3 - 2 * k)
                     yawDeg = turnFrom + shortest(turnFrom, 0f) * e
-                    placeTia()
+                    placeAvatar()
                     if (k >= 1f) {
                         phase = Phase.SIT; phaseStart = t
                         play("sit_down", 0.25f, once = true)
@@ -242,7 +262,7 @@ class LivingRoomDirector(private val context: Context) {
                 Phase.SIT -> {
                     val k = ((t - phaseStart) / sitDuration).coerceIn(0.0, 1.0).toFloat()
                     posY = -seatDrop * k * k * (3f - 2f * k)
-                    placeTia()
+                    placeAvatar()
                     if (t - phaseStart > sitDuration - 0.12) {
                         phase = Phase.SEATED; phaseStart = t
                         play("sit_idle", 0.3f)
@@ -315,13 +335,14 @@ class LivingRoomDirector(private val context: Context) {
         weights[FaceShapes.BLINK_L] = blink
         weights[FaceShapes.BLINK_R] = blink
         val list = weights.toList()
-        for (c in faces) {
-            try { c.setBlendShapeWeights(list) } catch (x: Throwable) { Log.e(TAG, "blend", x); faces.clear(); return }
+        for (f in faces) {
+            try { f.c.setBlendShapeWeights(if (f.pad.isEmpty()) list else list + f.pad) }
+            catch (x: Throwable) { Log.e(TAG, "blend", x); faces.clear(); return }
         }
         if (line != null && t - lastFaceLog > 1.0) {
             lastFaceLog = t
             val top = (FaceShapes.FIRST_VISEME until FaceShapes.COUNT).maxByOrNull { weights[it] } ?: FaceShapes.JAW
-            val back = runCatching { faces[0].getBlendShapeWeight(top) }.getOrNull()
+            val back = runCatching { faces[0].c.getBlendShapeWeight(top) }.getOrNull()
             Log.i(TAG, "face ${line.id} @${ms.toInt()}ms ${FaceShapes.NAMES[top]}=${"%.2f".format(weights[top])} jaw=${"%.2f".format(weights[FaceShapes.JAW])} readback=$back")
         }
     }
@@ -368,20 +389,27 @@ class LivingRoomDirector(private val context: Context) {
         private const val IBL_EXPONENT = 8f
 
         /** Hallway -> through the left door -> along the couch front -> couch centre (sit point). */
-        /** The designed room (vh_room.glb, built by tools/blender/vh_build.py). Tia comes in from the
+        /** The designed room (vh_room.glb, built by tools/blender/vh_build.py). The avatar comes in from the
          *  kitchen on the viewer's left, between the armchair and the pouf, to the sectional 1.64 m ahead.
          *  Path checked clear by ray casts in the build. */
         private const val DESIGNED_ROOM = "vh_room.glb"
         private val DESIGNED_PATH = listOf(
             P(-5.2f, -0.2f), P(-3.6f, -0.25f), P(-2.4f, -1.35f), P(-1.15f, -1.35f), P(-0.7f, -1.5f), P(0f, -1.64f),
         )
-        /** Tia's sit pose expects a 0.46 m seat; the sectional's seat is 0.40 m. */
-        private const val DESIGNED_SEAT_DROP = 0.06f
+        /** Seat heights: the designed sectional and the simple room's couch. */
+        private const val DESIGNED_SEAT = 0.40f
+        private const val SIMPLE_SEAT = 0.46f
+
+        /** Grandma: MPFB character (CC0) built by tools/blender/grandma_build.py and exported by
+         *  grandma_export.py. Her clips are retargeted from Tia's, with the legs re-solved for a 0.40 m
+         *  seat and the stride scaled to her shorter legs. */
+        private val GRANDMA = Avatar("grandma.glb", seatHeight = 0.40f, walkSpeed = 0.565, mouth = Vector3(0f, 1.066f, -0.01f))
+        /** Tia: purchased model, never committed. Her sit pose expects a 0.46 m seat. */
+        private val TIA = Avatar("tia.glb", seatHeight = 0.46f, walkSpeed = 0.69, mouth = Vector3(0f, 1.12f, 0.08f))
 
         private val PATH = listOf(
             P(-3.9f, -1.0f), P(-2.6f, -1.0f), P(-1.3f, -1.62f), P(-0.45f, -1.9f), P(0f, -2.0f),
         )
-        private const val WALK_SPEED = 0.69 // m/s, matches the in-place walk clip's stride
         private const val TURN_RATE = 150.0 // deg/s while walking
         private const val LOOK_AHEAD = 0.45f
         private const val TURN_TIME = 0.8
@@ -392,6 +420,5 @@ class LivingRoomDirector(private val context: Context) {
         private const val BLINK_TIME = 0.16
         private const val MOUTH_SMOOTH = 22.0
         private const val AUDIO_LATENCY_MS = 80.0
-        private const val SEATED_MOUTH_Y = 1.12f
     }
 }
