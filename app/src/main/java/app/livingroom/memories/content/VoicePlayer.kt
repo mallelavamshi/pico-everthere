@@ -46,8 +46,8 @@ class VoicePlayer(private val context: Context) {
     private fun probe(id: String): ((String) -> AudioResource)? {
         for (ext in FORMATS) {
             val ways: List<Pair<String, (String) -> AudioResource>> = listOf(
-                "assets" to { i -> AudioResource.load(name = i, path = "voice/$i$ext", loadType = LoadType.FROM_ASSETS) },
                 "asset-url" to { i -> AudioResource.load(name = i, path = "asset://voice/$i$ext", loadType = LoadType.FROM_ASSETS) },
+                "assets" to { i -> AudioResource.load(name = i, path = "voice/$i$ext", loadType = LoadType.FROM_ASSETS) },
                 "storage" to { i -> AudioResource.load(name = i, path = copyOut("voice/$i$ext").absolutePath, loadType = LoadType.FROM_STORAGE) },
             )
             for ((label, fn) in ways) {
@@ -156,6 +156,6 @@ class VoicePlayer(private val context: Context) {
 
     companion object {
         private const val TAG = "LivingRoom"
-        private val FORMATS = listOf(".ogg", ".mp3", ".m4a", "_48k.wav")
+        private val FORMATS = listOf(".ogg")
     }
 }
