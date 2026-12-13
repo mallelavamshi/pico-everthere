@@ -36,3 +36,5 @@ google-services.json
 # Purchased character asset (TomCAT "Tia"): licensed, never commit or redistribute.
 app/src/main/assets/tia.glb
 local.properties
+app/src/main/assets/myroom.glb
+app/src/main/assets/vh_room.glb

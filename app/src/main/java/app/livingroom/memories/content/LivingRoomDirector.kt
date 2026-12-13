@@ -39,6 +39,12 @@ class LivingRoomDirector(private val context: Context) {
 
     private data class P(val x: Float, val z: Float)
 
+    /** Use the designed living room when its GLB is bundled (a third-party model: never committed);
+     *  otherwise fall back to the simple modelled room. */
+    private val usingDesigned = runCatching { context.assets.list("")?.contains(DESIGNED_ROOM) == true }.getOrDefault(false)
+    private val path = if (usingDesigned) DESIGNED_PATH else PATH
+    private val seatDrop = if (usingDesigned) DESIGNED_SEAT_DROP else 0f
+
     private var tia: Entity? = null
     private var skeleton: Entity? = null
     private var voiceEntity: Entity? = null
@@ -51,8 +57,9 @@ class LivingRoomDirector(private val context: Context) {
     @Volatile private var disposed = false
 
     // ---- scene state
-    private var posX = PATH[0].x
-    private var posZ = PATH[0].z
+    private var posX = path[0].x
+    private var posZ = path[0].z
+    private var posY = 0f
     private var yawDeg = 90f
     private val weights = FloatArray(FaceShapes.COUNT)
     private val targets = FloatArray(FaceShapes.COUNT)
@@ -80,7 +87,9 @@ class LivingRoomDirector(private val context: Context) {
             Log.e(TAG, "IBL load failed", t)
         }
         try {
-            out += withContext(Dispatchers.IO) { Entity.load("asset://room.glb") }
+            val roomAsset = if (usingDesigned) DESIGNED_ROOM else "room.glb"
+            Log.i(TAG, "room: $roomAsset")
+            out += withContext(Dispatchers.IO) { Entity.load("asset://$roomAsset") }
         } catch (t: Throwable) {
             Log.e(TAG, "room.glb load failed", t)
         }
@@ -143,7 +152,7 @@ class LivingRoomDirector(private val context: Context) {
 
     private fun placeTia() {
         tia?.components?.get(TransformComponent::class.java)?.apply {
-            setPosition(Vector3(posX, 0f, posZ))
+            setPosition(Vector3(posX, posY, posZ))
             setEulerAngles(EulerAngles(0f, yawDeg, 0f))
         }
     }
@@ -199,18 +208,18 @@ class LivingRoomDirector(private val context: Context) {
                 }
                 Phase.WALK -> {
                     var step = (WALK_SPEED * dt).toFloat()
-                    while (step > 0f && seg < PATH.size - 1) {
-                        val a = PATH[seg]; val b = PATH[seg + 1]
+                    while (step > 0f && seg < path.size - 1) {
+                        val a = path[seg]; val b = path[seg + 1]
                         val len = hypot(b.x - a.x, b.z - a.z)
                         val left = (1f - segT) * len
                         if (step < left) { segT += step / len; step = 0f } else { step -= left; seg++; segT = 0f }
                     }
-                    if (seg >= PATH.size - 1) {
-                        posX = PATH.last().x; posZ = PATH.last().z
+                    if (seg >= path.size - 1) {
+                        posX = path.last().x; posZ = path.last().z
                         phase = Phase.TURN; phaseStart = t; turnFrom = yawDeg
                         play("stand_idle", 0.3f)
                     } else {
-                        val a = PATH[seg]; val b = PATH[seg + 1]
+                        val a = path[seg]; val b = path[seg + 1]
                         posX = a.x + (b.x - a.x) * segT
                         posZ = a.z + (b.z - a.z) * segT
                         val ahead = lookAhead(seg, segT, LOOK_AHEAD)
@@ -230,10 +239,15 @@ class LivingRoomDirector(private val context: Context) {
                         sitDuration = (current?.getDuration()?.toDouble()?.takeIf { it > 0.1 } ?: 1.53)
                     }
                 }
-                Phase.SIT -> if (t - phaseStart > sitDuration - 0.12) {
-                    phase = Phase.SEATED; phaseStart = t
-                    play("sit_idle", 0.3f)
-                    nextLineAt = t + FIRST_LINE_DELAY
+                Phase.SIT -> {
+                    val k = ((t - phaseStart) / sitDuration).coerceIn(0.0, 1.0).toFloat()
+                    posY = -seatDrop * k * k * (3f - 2f * k)
+                    placeTia()
+                    if (t - phaseStart > sitDuration - 0.12) {
+                        phase = Phase.SEATED; phaseStart = t
+                        play("sit_idle", 0.3f)
+                        nextLineAt = t + FIRST_LINE_DELAY
+                    }
                 }
                 Phase.SEATED -> {
                     if (speaking == null && t >= nextLineAt && order.isNotEmpty()) {
@@ -316,8 +330,8 @@ class LivingRoomDirector(private val context: Context) {
         var seg = seg0
         var segT = segT0
         var d = dist
-        while (seg < PATH.size - 1) {
-            val a = PATH[seg]; val b = PATH[seg + 1]
+        while (seg < path.size - 1) {
+            val a = path[seg]; val b = path[seg + 1]
             val len = hypot(b.x - a.x, b.z - a.z)
             val left = (1f - segT) * len
             if (d <= left) {
@@ -326,7 +340,7 @@ class LivingRoomDirector(private val context: Context) {
             }
             d -= left; seg++; segT = 0f
         }
-        return PATH.last()
+        return path.last()
     }
 
     private fun shortest(from: Float, to: Float): Float {
@@ -354,6 +368,16 @@ class LivingRoomDirector(private val context: Context) {
         private const val IBL_EXPONENT = 8f
 
         /** Hallway -> through the left door -> along the couch front -> couch centre (sit point). */
+        /** The designed room (vh_room.glb, built by tools/blender/vh_build.py). Tia comes in from the
+         *  kitchen on the viewer's left, between the armchair and the pouf, to the sectional 1.64 m ahead.
+         *  Path checked clear by ray casts in the build. */
+        private const val DESIGNED_ROOM = "vh_room.glb"
+        private val DESIGNED_PATH = listOf(
+            P(-5.2f, -0.2f), P(-3.6f, -0.25f), P(-2.4f, -1.35f), P(-1.15f, -1.35f), P(-0.7f, -1.5f), P(0f, -1.64f),
+        )
+        /** Tia's sit pose expects a 0.46 m seat; the sectional's seat is 0.40 m. */
+        private const val DESIGNED_SEAT_DROP = 0.06f
+
         private val PATH = listOf(
             P(-3.9f, -1.0f), P(-2.6f, -1.0f), P(-1.3f, -1.62f), P(-0.45f, -1.9f), P(0f, -2.0f),
         )
