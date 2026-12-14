@@ -48,6 +48,8 @@ class LivingRoomDirector(private val context: Context) {
         val walkSpeed: Double,
         /** Mouth position while seated, in the model's own space (voice source). */
         val mouth: Vector3,
+        /** How far behind where she stops (m) the sit-down clip puts her seated hips. */
+        val sitBack: Float,
     )
 
     private val bundled = runCatching { context.assets.list("")?.toSet() }.getOrNull().orEmpty()
@@ -55,7 +57,11 @@ class LivingRoomDirector(private val context: Context) {
      *  otherwise fall back to the simple modelled room. */
     private val usingDesigned = DESIGNED_ROOM in bundled
     private val avatar = if (GRANDMA.asset in bundled) GRANDMA else TIA
-    private val path = if (usingDesigned) DESIGNED_PATH else PATH
+    /** Walk route: the room's approach, then the stop point in front of the seat for this avatar's sit-down. */
+    private val path = (if (usingDesigned) DESIGNED_APPROACH else APPROACH).let { route ->
+        val seat = if (usingDesigned) DESIGNED_SIT else SIMPLE_SIT
+        route + P(seat.x, seat.z + avatar.sitBack)
+    }
     /** How far to lower the avatar while seated so her sit pose meets this room's seat. */
     private val seatDrop = avatar.seatHeight - if (usingDesigned) DESIGNED_SEAT else SIMPLE_SEAT
 
@@ -393,23 +399,28 @@ class LivingRoomDirector(private val context: Context) {
          *  kitchen on the viewer's left, between the armchair and the pouf, to the sectional 1.64 m ahead.
          *  Path checked clear by ray casts in the build. */
         private const val DESIGNED_ROOM = "vh_room.glb"
-        private val DESIGNED_PATH = listOf(
-            P(-5.2f, -0.2f), P(-3.6f, -0.25f), P(-2.4f, -1.35f), P(-1.15f, -1.35f), P(-0.7f, -1.5f), P(0f, -1.64f),
+        private val DESIGNED_APPROACH = listOf(
+            P(-5.2f, -0.2f), P(-3.6f, -0.25f), P(-2.4f, -1.35f), P(-1.15f, -1.35f), P(-0.7f, -1.5f),
         )
+        /** Where the seated hips go on the sectional (its centre seat, facing the viewer). */
+        private val DESIGNED_SIT = P(0f, -1.805f)
         /** Seat heights: the designed sectional and the simple room's couch. */
         private const val DESIGNED_SEAT = 0.40f
         private const val SIMPLE_SEAT = 0.46f
 
         /** Grandma: MPFB character (CC0) built by tools/blender/grandma_build.py and exported by
-         *  grandma_export.py. Her clips are retargeted from Tia's, with the legs re-solved for a 0.40 m
-         *  seat and the stride scaled to her shorter legs. */
-        private val GRANDMA = Avatar("grandma.glb", seatHeight = 0.40f, walkSpeed = 0.565, mouth = Vector3(0f, 1.066f, -0.01f))
+         *  grandma_export.py; her clips are Mixamo motion retargeted by avatar_clips.py (one shared
+         *  0.40 m seat, feet planted, a shorter and slower stride: 0.90 m/s). */
+        private val GRANDMA = Avatar("grandma.glb", seatHeight = 0.40f, walkSpeed = 0.896,
+            mouth = Vector3(0f, 1.045f, -0.15f), sitBack = 0.378f)
         /** Tia: purchased model, never committed. Her sit pose expects a 0.46 m seat. */
-        private val TIA = Avatar("tia.glb", seatHeight = 0.46f, walkSpeed = 0.69, mouth = Vector3(0f, 1.12f, 0.08f))
+        private val TIA = Avatar("tia.glb", seatHeight = 0.46f, walkSpeed = 0.69,
+            mouth = Vector3(0f, 1.12f, 0.08f), sitBack = 0.165f)
 
-        private val PATH = listOf(
-            P(-3.9f, -1.0f), P(-2.6f, -1.0f), P(-1.3f, -1.62f), P(-0.45f, -1.9f), P(0f, -2.0f),
+        private val APPROACH = listOf(
+            P(-3.9f, -1.0f), P(-2.6f, -1.0f), P(-1.3f, -1.62f), P(-0.45f, -1.9f),
         )
+        private val SIMPLE_SIT = P(0f, -2.165f)
         private const val TURN_RATE = 150.0 // deg/s while walking
         private const val LOOK_AHEAD = 0.45f
         private const val TURN_TIME = 0.8
