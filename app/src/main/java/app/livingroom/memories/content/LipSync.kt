@@ -4,9 +4,10 @@ import android.content.Context
 import org.json.JSONObject
 
 /**
- * Blend-shape order shared by every Tia face mesh. It matches the glTF `targetNames`
- * written by tools/blender/tia_stage1_prep.py, so index access works even when the
- * engine does not expose morph-target names.
+ * Blend-shape order shared by every avatar face mesh. It matches the glTF `targetNames`
+ * written by tools/blender/tia_stage1_prep.py (Tia) and grandma_export.py (grandma), so index
+ * access works even when the engine does not expose morph-target names. A mesh may carry extra
+ * shapes after these (grandma has 8 ARKit eye-look shapes for gaze).
  */
 object FaceShapes {
     val NAMES = listOf(

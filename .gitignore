@@ -36,3 +36,9 @@ google-services.json
 # Purchased character asset (TomCAT "Tia"): licensed, never commit or redistribute.
 app/src/main/assets/tia.glb
 local.properties
+app/src/main/assets/myroom.glb
+app/src/main/assets/vh_room.glb
+app/src/main/assets/vh_room.json
+# Grandma: her body is CC0 (MPFB) but her clips are Mixamo motion, which may be used in the app and not
+# shared as files. Build it with tools/blender/grandma_export.py (or grandma_reclip.py).
+app/src/main/assets/grandma.glb

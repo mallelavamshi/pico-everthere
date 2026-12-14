@@ -20,6 +20,11 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        // LiveKit (under the ElevenLabs voice SDK) needs one library that only JitPack hosts; nothing else comes from there
+        maven {
+            url = uri("https://jitpack.io")
+            content { includeGroup("com.github.davidliu") }
+        }
         maven {
             url = uri("https://artifact.bytedance.com/repository/Volcengine")
             name = ""

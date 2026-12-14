@@ -1,0 +1,13 @@
+name = "grandma-relay"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[vars]
+META_BASE = "https://api.meta.ai/v1"
+META_MODEL = "muse-ember-1.1"
+REASONING = "minimal"
+AGENT_ID = "agent_9301m9shhqxje6mas5br4x8e276m"
+
+[observability]
+enabled = true
