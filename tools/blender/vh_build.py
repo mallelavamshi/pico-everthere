@@ -2,7 +2,11 @@
 
 blender -b vh_raw.blend --python-exit-code 1 -P vh_build.py -- <out.glb> <texdir> <outdir> <visible.json>
 
-- keeps the house, drops the yard/backdrops; moves the armchair 0.46 m west so Tia has a walkway
+- keeps the house, drops the yard/backdrops
+- turns the room's armchair to face the sofa and puts it at the viewer spot (the user's chair, back to the
+  TV wall), scaled 0.95 so it clears the coffee table
+- writes <out>.json beside the GLB: walkable floor tiles (0.5 m, flood-filled from the kitchen path),
+  the chair's seat, facing and tap box, all in app coordinates
 - caps polygon counts per object (the source is 10 M triangles)
 - gives everything a material (the OBJ came through with none): explicit list + rules
 - planar-UVs the floors with a generated oak texture, the rug with a wool texture
@@ -51,8 +55,40 @@ for o in list(bpy.data.objects):
         bpy.data.objects.remove(o); dropped += 1
 rep["dropped"] = dropped
 
-# ------------------------------------------------------------------ 2. armchair out of the walkway
-bpy.data.objects["2883_model_001"].location.x -= 0.46
+# ------------------------------------------------------------------ 2. the user's chair
+# The room's armchair becomes the chair the user sits in: turned to face the sofa (east, +X), back to the TV
+# wall, centred on the viewer row. Which way it faces is read from the geometry (the back is the tall side).
+CHAIR = "2883_model_001"
+CHAIR_SCALE = 0.95
+TV_WALL_X = 20.15            # front face of the TV wall unit
+ch = bpy.data.objects[CHAIR]
+bpy.context.view_layer.update()
+
+
+def verts_world(o):
+    mw = o.matrix_world
+    return [mw @ v.co for v in o.data.vertices]
+
+
+vs = verts_world(ch)
+mn = Vector([min(v[i] for v in vs) for i in range(3)]); mx = Vector([max(v[i] for v in vs) for i in range(3)])
+c = (mn + mx) / 2
+# the back: the side whose outer band (25 % of the depth) reaches highest
+bands = {"N": [v.z for v in vs if v.y > mx.y - 0.25 * (mx.y - mn.y)], "S": [v.z for v in vs if v.y < mn.y + 0.25 * (mx.y - mn.y)],
+         "E": [v.z for v in vs if v.x > mx.x - 0.25 * (mx.x - mn.x)], "W": [v.z for v in vs if v.x < mn.x + 0.25 * (mx.x - mn.x)]}
+back = max(bands, key=lambda k: sorted(bands[k])[int(len(bands[k]) * 0.98)] if bands[k] else -1)
+# rotation (about Z, degrees) that puts the back on the west side
+turn = {"N": 90.0, "W": 0.0, "S": -90.0, "E": 180.0}[back]
+R = Matrix.Translation(c) @ Matrix.Rotation(math.radians(turn), 4, "Z") @ Matrix.Scale(CHAIR_SCALE, 4) @ Matrix.Translation(-c)
+ch.matrix_world = R @ ch.matrix_world
+bpy.context.view_layer.update()
+vs = verts_world(ch)
+mn = Vector([min(v[i] for v in vs) for i in range(3)]); mx = Vector([max(v[i] for v in vs) for i in range(3)])
+ch.matrix_world = Matrix.Translation((TV_WALL_X + 0.02 - mn.x, VY - (mn.y + mx.y) / 2, -mn.z)) @ ch.matrix_world
+bpy.context.view_layer.update()
+vs = verts_world(ch)
+cmn = Vector([min(v[i] for v in vs) for i in range(3)]); cmx = Vector([max(v[i] for v in vs) for i in range(3)])
+rep["chair"] = {"back_was": back, "turn_deg": turn, "min": [round(v, 3) for v in cmn], "max": [round(v, 3) for v in cmx]}
 
 # ------------------------------------------------------------------ 3. measurements (before decimation)
 sc = bpy.context.scene
@@ -83,6 +119,77 @@ for (ax, ay), (bx, by) in zip(PATH, PATH[1:]):
                 worst = (z, n, (round(x + nx * off, 2), round(y + ny * off, 2)))
     clear.append({"seg": [(ax, ay), (bx, by)], "max_z": worst})
 rep["path_clearance"] = clear
+
+# chair seat: highest point of the cushion near the middle, 5 cm toward the back
+seat_x, seat_y = (cmn.x + cmx.x) / 2 - 0.05, VY
+zs = []
+for dx in (-0.08, 0, 0.08):
+    for dy in (-0.1, 0, 0.1):
+        hit, loc, n, i, ob, m = sc.ray_cast(dg, Vector((seat_x + dx, seat_y + dy, 1.2)), Vector((0, 0, -1)))
+        if hit and ob.name == CHAIR: zs.append(loc.z)
+seat_z = sorted(zs)[len(zs) // 2] if zs else 0.40
+rep["chair"]["seat"] = [round(seat_x, 3), round(seat_y, 3), round(seat_z, 3)]
+
+# walkable floor tiles (0.5 m grid in app coordinates, the origin on a tile centre)
+floorish = {o.name for o in bpy.data.objects if o.type == "MESH" and bbox(o)[1].z < 0.12}
+overhead = {o.name for o in bpy.data.objects if o.type == "MESH" and bbox(o)[0].z > 1.0}
+
+
+def solid(x, y):
+    """First thing below head height at (x, y), skipping lamps and anything else hung from above."""
+    z = 2.2
+    for _ in range(12):
+        hit, loc, n, i, ob, m = sc.ray_cast(dg, Vector((x, y, z)), Vector((0, 0, -1)))
+        if not hit: return None
+        if ob.name in overhead: z = loc.z - 0.002; continue
+        return ob.name, loc.z
+    return None
+
+
+def free(x, y):
+    h = solid(x, y)
+    return h is not None and h[0] in floorish and h[1] < 0.12
+
+
+def walkable(x, y, r=0.2):
+    return all(free(x + dx, y + dy) for dx, dy in ((0, 0), (r, 0), (-r, 0), (0, r), (0, -r)))
+
+
+TILE = 0.5
+LIVING_X_MIN = 19.7       # the open-plan living room, dining and kitchen; not the hall and rooms west of the TV wall
+src = lambda ax, az: (VX - az, VY - ax)                 # app (x, z) -> source (x, y)
+cells = {}
+for i in range(int((VY - KEEP_BOX[3]) / TILE) - 1, int((VY - KEEP_BOX[1]) / TILE) + 2):
+    for k in range(int((VX - KEEP_BOX[2]) / TILE) - 1, int((VX - KEEP_BOX[0]) / TILE) + 2):
+        x, y = src(i * TILE, k * TILE)
+        if LIVING_X_MIN <= x < KEEP_BOX[2] and KEEP_BOX[1] < y < KEEP_BOX[3] and walkable(x, y):
+            cells[(i, k)] = True
+# keep only what joins the walkway grandma comes in by (no tiles outside the walls)
+sx, sy = PATH[1]
+seed = min(cells, key=lambda c: (src(c[0] * TILE, c[1] * TILE)[0] - sx) ** 2 + (src(c[0] * TILE, c[1] * TILE)[1] - sy) ** 2)
+keep, todo = {seed}, [seed]
+while todo:
+    i, k = todo.pop()
+    for di, dk in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        nb = (i + di, k + dk)
+        if nb in cells and nb not in keep and free(*src((i + di / 2) * TILE, (k + dk / 2) * TILE)):
+            keep.add(nb); todo.append(nb)
+walk = sorted([round(i * TILE, 2), round(k * TILE, 2)] for i, k in keep)
+rep["walk"] = {"candidates": len(cells), "kept": len(walk)}
+
+# chair in app coordinates: seat point, facing (yaw about +Y; model +Z -> (sin, 0, cos)) and its tap box
+app3 = lambda x, y, z: [round(VY - y, 3), round(z, 3), round(VX - x, 3)]
+layout = {
+    "tile": TILE,
+    "walk": walk,
+    "chair": {
+        "seat": app3(seat_x, seat_y, seat_z),
+        "facing_deg": 180.0,
+        "box_center": app3((cmn.x + cmx.x) / 2, (cmn.y + cmx.y) / 2, (cmn.z + cmx.z) / 2),
+        "box_size": [round(cmx.y - cmn.y, 3), round(cmx.z - cmn.z, 3), round(cmx.x - cmn.x, 3)],
+    },
+}
+json.dump(layout, open(os.path.splitext(OUT_GLB)[0] + ".json", "w"), indent=1)
 
 # ------------------------------------------------------------------ 4. polygon caps
 # budget by how much of the object the viewer can see (object-ID renders in 5 directions, visible.json);
@@ -286,10 +393,14 @@ sun = bpy.data.objects.new("Sun", bpy.data.lights.new("Sun", "SUN")); sc.collect
 sun.data.energy = 2.5; sun.rotation_euler = (math.radians(50), math.radians(-25), math.radians(30))
 sc.view_settings.view_transform = "AgX"
 sc.render.image_settings.file_format = "JPEG"
+ez = seat_z + 0.76                     # seated eye height
+ex = -(VX - seat_x)                    # seat in the re-centred Blender frame (x = -app z), slightly back
 shots = {"pv_sofa": ((0, 0, 1.5), (0, 1.64, 0.75), 18), "pv_wide": ((0, 0, 1.5), (0, 3, 0.9), 12),
-         "pv_left": ((0, 0, 1.5), (-3, 0.6, 1.0), 14), "pv_behind": ((0, 0, 1.5), (0, -3, 1.0), 14)}
+         "pv_left": ((0, 0, 1.5), (-3, 0.6, 1.0), 14), "pv_behind": ((0, 0, 1.5), (0, -3, 1.0), 14),
+         "pv_seated": ((0, ex, ez), (0, 1.8, 0.75), 16), "pv_chair": ((1.1, 0.9, 1.6), (0, 0.0, 0.35), 18),
+         "pv_plan": ((-1.5, 1.8, 9.0), (-1.5, 1.8, 0.0), 22)}
 for name, (loc, look, lens) in shots.items():
-    cd = bpy.data.cameras.new(name); cd.lens = lens; cd.clip_start = 0.05
+    cd = bpy.data.cameras.new(name); cd.lens = lens; cd.clip_start = 6.75 if name == "pv_plan" else 0.05
     co = bpy.data.objects.new(name, cd); sc.collection.objects.link(co); co.location = loc
     co.rotation_euler = (Vector(look) - Vector(loc)).to_track_quat("-Z", "Y").to_euler()
     sc.camera = co; sc.render.resolution_x, sc.render.resolution_y = 1280, 800

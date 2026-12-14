@@ -487,6 +487,11 @@ EXPORT_OPTS = dict(export_format="GLB", use_selection=True, export_apply=False, 
                    export_bake_animation=False, export_anim_single_armature=True)
 
 
+# Bones the app poses itself every frame (her neck and head turn to look at the viewer). Their channels are
+# removed from every clip after export, so a playing clip never overwrites the app's pose.
+CODE_DRIVEN_BONES = [b for b in os.environ.get("GM_CODE_BONES", "neck_01,head").split(",") if b]
+
+
 def export_glb(rig, out_glb, log):
     for o in bpy.context.view_layer.objects:
         o.select_set(False)
@@ -499,6 +504,11 @@ def export_glb(rig, out_glb, log):
     kw["filepath"] = out_glb
     log["export_dropped_options"] = [k for k in EXPORT_OPTS if k not in props]
     log["export_result"] = list(bpy.ops.export_scene.gltf(**kw))
+    if CODE_DRIVEN_BONES:
+        import sys
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import glb_strip_channels
+        log["stripped_channels"] = glb_strip_channels.strip(out_glb, out_glb, CODE_DRIVEN_BONES)
     log["glb_bytes"] = os.path.getsize(out_glb)
     log["meshes"] = {o.name: sum(len(p.vertices) - 2 for p in o.data.polygons) for o in objs if o.type == "MESH"}
     log["tris"] = sum(log["meshes"].values())

@@ -1,7 +1,16 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.compose.compiler)
+}
+
+/** Relay address and app key for talking with grandma, from a secrets file outside the repo
+ *  (default ../secrets/keys.env next to the project folder, or LR_SECRETS). Never committed. */
+val relaySecrets = Properties().apply {
+    val f = System.getenv("LR_SECRETS")?.let { file(it) } ?: rootProject.file("../secrets/keys.env")
+    if (f.exists()) f.inputStream().use { load(it) }
 }
 
 android {
@@ -17,6 +26,8 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters.add("arm64-v8a") }
+        buildConfigField("String", "RELAY_URL", "\"${relaySecrets.getProperty("RELAY_URL", "")}\"")
+        buildConfigField("String", "APP_KEY", "\"${relaySecrets.getProperty("APP_KEY", "")}\"")
     }
 
     buildTypes {
@@ -37,6 +48,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     androidResources { noCompress += listOf(".glb", ".ktx", ".wav") }
 }
@@ -53,6 +65,7 @@ dependencies {
     implementation(libs.androidx.ui.tooling)
     implementation(libs.androidx.annotation)
     implementation(libs.androidx.appcompat)
+    implementation(libs.elevenlabs.android)
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
